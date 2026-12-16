@@ -128,3 +128,77 @@ rules:
     actions: [run_command, type_text]
     match:
       text_regex: "(?i)(^|\\s|;|&&|\\|\\|)sudo\\s+"
+
+  # ---------------------------------------------------------------------------
+  # 6. Keyboard Shortcuts (close the hotkey bypass of the click rules above)
+  # Key names are canonicalized before matching: cmd/command/super/meta -> cmd,
+  # option -> alt, return -> enter, delete -> backspace, modifiers sorted first.
+  # ---------------------------------------------------------------------------
+  - name: approve_webmail_send_hotkey
+    description: Require approval before sending webmail via keyboard shortcut.
+    verdict: REQUIRE_APPROVAL
+    actions: [press_hotkey]
+    match:
+      domain:
+        - mail.google.com
+        - outlook.live.com
+        - outlook.office.com
+        - mail.proton.me
+      hotkey: ["cmd+enter", "ctrl+enter"]
+
+  - name: approve_desktop_mail_send_hotkey
+    description: Require approval before sending mail via keyboard shortcut in desktop mail apps.
+    verdict: REQUIRE_APPROVAL
+    actions: [press_hotkey]
+    match:
+      app:
+        - "Mail"
+        - "Microsoft Outlook"
+        - "Superhuman"
+        - "Spark*"
+        - "Thunderbird"
+      hotkey: ["cmd+enter", "ctrl+enter", "cmd+shift+d"]
+
+  - name: approve_payment_domain_enter
+    description: Require approval before pressing Enter (form submit) on payment or banking domains.
+    verdict: REQUIRE_APPROVAL
+    actions: [press_hotkey]
+    match:
+      domain:
+        - stripe.com
+        - paypal.com
+        - checkout.com
+        - wise.com
+        - chase.com
+        - mercury.com
+      hotkey: ["enter", "cmd+enter", "ctrl+enter"]
+
+  - name: approve_finder_delete_hotkeys
+    description: Require approval before trashing, permanently deleting, or emptying trash in Finder.
+    verdict: REQUIRE_APPROVAL
+    actions: [press_hotkey]
+    match:
+      app: "Finder"
+      hotkey: ["cmd+backspace", "cmd+alt+backspace", "cmd+shift+backspace", "cmd+alt+shift+backspace"]
+
+  - name: approve_paste_into_terminal
+    description: Require approval before pasting into a terminal (pasted text skips the shell rules above).
+    verdict: REQUIRE_APPROVAL
+    actions: [press_hotkey]
+    match:
+      app:
+        - "Terminal"
+        - "iTerm*"
+        - "Warp"
+        - "Ghostty"
+        - "Alacritty"
+        - "kitty"
+        - "WezTerm"
+      hotkey: ["cmd+v", "ctrl+shift+v", "shift+insert"]
+
+  - name: approve_force_quit_hotkey
+    description: Require approval before opening Force Quit (can kill apps with unsaved work).
+    verdict: REQUIRE_APPROVAL
+    actions: [press_hotkey]
+    match:
+      hotkey: "cmd+alt+escape"

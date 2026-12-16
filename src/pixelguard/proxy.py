@@ -174,7 +174,10 @@ def normalize_action_request(
     cmd_val = args.get("command") or args.get("cmd")
     command = str(cmd_val) if cmd_val is not None else None
 
-    keys_raw = args.get("keys") or args.get("hotkey")
+    keys_raw = args.get("keys") or args.get("hotkey") or args.get("key")
+    # Anthropic `computer` tool sends key presses as {"action": "key", "text": "cmd+Return"}.
+    if not keys_raw and action_type == ActionType.PRESS_HOTKEY and text:
+        keys_raw = text
     keys: list[str] = []
     if isinstance(keys_raw, list):
         keys = [str(k) for k in keys_raw]

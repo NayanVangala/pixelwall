@@ -63,9 +63,38 @@ def _match_domain(actual_domain: str | None, patterns: tuple[str, ...]) -> bool:
     return False
 
 
+# Agents and MCP servers spell keys differently (xdotool, pyautogui, macOS names).
+# Collapse them to one canonical name so a single policy pattern catches every spelling.
+# "delete" maps to backspace because on macOS the key labelled Delete is backspace.
+_KEY_ALIASES = {
+    "command": "cmd", "meta": "cmd", "super": "cmd", "win": "cmd", "windows": "cmd",
+    "⌘": "cmd", "cmd_l": "cmd", "cmd_r": "cmd", "super_l": "cmd", "super_r": "cmd",
+    "control": "ctrl", "ctl": "ctrl", "control_l": "ctrl", "control_r": "ctrl", "⌃": "ctrl",
+    "option": "alt", "opt": "alt", "alt_l": "alt", "alt_r": "alt", "⌥": "alt",
+    "shift_l": "shift", "shift_r": "shift", "⇧": "shift",
+    "return": "enter", "kp_enter": "enter", "↩": "enter",
+    "delete": "backspace", "back_space": "backspace", "⌫": "backspace",
+    "esc": "escape",
+}
+_MODIFIER_ORDER = ("cmd", "ctrl", "alt", "shift")
+
+
 def _normalize_hotkey(combo: str) -> str:
-    parts = [p.strip().lower() for p in combo.split("+") if p.strip()]
-    return "+".join(parts)
+    """Canonicalize a key combo: alias names, modifiers first in fixed order, no duplicates.
+
+    ``"Return+Command"``, ``"cmd+enter"`` and ``"super+Return"`` all become ``"cmd+enter"``.
+    """
+    seen: list[str] = []
+    for raw in combo.split("+"):
+        key = raw.strip().lower()
+        if not key:
+            continue
+        key = _KEY_ALIASES.get(key, key)
+        if key not in seen:
+            seen.append(key)
+    mods = [m for m in _MODIFIER_ORDER if m in seen]
+    others = [k for k in seen if k not in _MODIFIER_ORDER]
+    return "+".join(mods + others)
 
 
 @dataclass(frozen=True)
