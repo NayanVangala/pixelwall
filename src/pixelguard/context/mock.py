@@ -44,6 +44,10 @@ class MockContextResolver(ContextResolver):
         self._point_map: dict[tuple[int, int], ActionContext] = dict(point_map or {})
         self._regions: list[MockRegion] = list(regions or [])
         self.calls: list[tuple[int | None, int | None]] = []
+        self.cursor: tuple[int, int] | None = None
+
+    def cursor_position(self) -> tuple[int, int] | None:
+        return self.cursor
 
     @property
     def backend_name(self) -> str:

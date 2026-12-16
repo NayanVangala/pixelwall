@@ -16,6 +16,7 @@ from pixelguard.models import ActionType, ApprovalDecision, Verdict
 from pixelguard.policy import PolicyEngine
 from pixelguard.proxy import (
     ActionExecutor,
+    DownstreamMCPExecutor,
     DryRunExecutor,
     PixelGuardInterceptor,
     PixelGuardMCPProxy,
@@ -290,3 +291,94 @@ async def test_fails_closed_without_accessibility_permission(tmp_path: Path) -> 
     # Shell rules don't need UI context, so run_command still goes through normal policy.
     cmd = await interceptor.inspect("run_command", {"command": "ls"})
     assert cmd.allowed is True
+
+
+def _interceptor(resolver, gate, tmp_path: Path) -> PixelGuardInterceptor:
+    return PixelGuardInterceptor(
+        policy_engine=PolicyEngine.from_yaml(DEFAULT_POLICY_PATH),
+        context_resolver=resolver,
+        approval_gate=gate,
+        audit_logger=AuditLogger(tmp_path / "audit.jsonl"),
+    )
+
+
+SEND_BTN = ActionContext(
+    app_name="Google Chrome", element_role="AXButton", element_label="Send",
+    url_domain="mail.google.com",
+)
+
+
+@pytest.mark.asyncio
+async def test_click_without_coordinate_checks_element_under_cursor(tmp_path: Path) -> None:
+    resolver = MockContextResolver()
+    resolver.register_point(1256, 400, SEND_BTN)
+    resolver.cursor = (1256, 400)
+    outcome = await _interceptor(resolver, AutoApprovalGate(approve=False), tmp_path).inspect(
+        "computer", {"action": "left_click"}
+    )
+    assert outcome.evaluation.matched_rule == "approve_webmail_send"
+    assert outcome.allowed is False
+
+
+class ScalingDownstream(DownstreamMCPExecutor):
+    """Fake computer-use-mcp: scales coordinates 1.256x like the real server on a 1710px Mac."""
+
+    def __init__(self, resolver: MockContextResolver) -> None:
+        self.resolver = resolver
+        self.calls: list[dict[str, Any]] = []
+
+    async def list_tools(self) -> list[types.Tool]:
+        return []
+
+    async def execute(self, tool_name: str, arguments: dict[str, Any]):
+        self.calls.append(arguments)
+        if arguments.get("coordinate"):
+            x, y = arguments["coordinate"]
+            self.resolver.cursor = (round(x * 1.256), round(y * 1.256))
+        return [types.TextContent(type="text", text="ok")]
+
+
+@pytest.mark.asyncio
+async def test_computer_click_premoves_and_checks_real_cursor(tmp_path: Path) -> None:
+    resolver = MockContextResolver()
+    resolver.register_point(1256, 502, SEND_BTN)  # where the click really lands
+    downstream = ScalingDownstream(resolver)
+    proxy = PixelGuardMCPProxy(
+        interceptor=_interceptor(resolver, AutoApprovalGate(approve=False), tmp_path),
+        executor=downstream,
+    )
+    with pytest.raises(PolicyBlockedError):
+        await proxy.handle_tool_call("computer", {"action": "left_click", "coordinate": [1000, 400]})
+    # Only the harmless mouse_move ran; the click itself was blocked.
+    assert [c["action"] for c in downstream.calls] == ["mouse_move"]
+
+
+@pytest.mark.asyncio
+async def test_calls_are_serialized_while_approval_pending(tmp_path: Path) -> None:
+    import asyncio
+
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def slow_human(*_: Any) -> ApprovalDecision:
+        started.set()
+        await release.wait()
+        return ApprovalDecision(approved=False, reason="denied")
+
+    resolver = MockContextResolver(default_context=SEND_BTN)
+    executor = RecordingExecutor()
+    proxy = PixelGuardMCPProxy(
+        interceptor=_interceptor(resolver, CallbackApprovalGate(slow_human), tmp_path),
+        executor=executor,
+    )
+    send = asyncio.create_task(proxy.handle_tool_call("click", {"x": 1, "y": 1}))
+    await started.wait()
+    # Agent tries to press Enter on the open dialog in parallel.
+    enter = asyncio.create_task(proxy.handle_tool_call("press_hotkey", {"keys": ["enter"]}))
+    await asyncio.sleep(0.05)
+    assert executor.executed == []  # Enter did not run while dialog was open
+    release.set()
+    with pytest.raises(PolicyBlockedError):
+        await send
+    await enter
+    assert [n for n, _ in executor.executed] == ["press_hotkey"]

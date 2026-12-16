@@ -121,3 +121,7 @@ class ContextResolver(ABC):
     @abstractmethod
     def resolve_focused(self) -> ActionContext:
         """Resolve the currently active application, window, and focused UI element."""
+
+    def cursor_position(self) -> tuple[int, int] | None:
+        """Current mouse cursor in top-left-origin screen points, or None if unknown."""
+        return None

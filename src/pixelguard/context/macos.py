@@ -65,6 +65,17 @@ class MacOSContextResolver(ContextResolver):
         except Exception:  # noqa: BLE001
             return False
 
+    def cursor_position(self) -> tuple[int, int] | None:
+        """Mouse location flipped from Cocoa bottom-left origin to top-left screen points."""
+        try:
+            from AppKit import NSEvent, NSScreen  # type: ignore[import-not-found]
+
+            loc = NSEvent.mouseLocation()
+            primary_h = NSScreen.screens()[0].frame().size.height
+            return round(loc.x), round(primary_h - loc.y)
+        except Exception:  # noqa: BLE001
+            return None
+
     def resolve_at(self, x: int, y: int) -> ActionContext:
         """Query AXUIElementCopyElementAtPosition(x, y) and enrich with app/window/domain."""
         trusted = self.is_accessibility_trusted()

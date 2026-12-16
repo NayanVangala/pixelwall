@@ -137,6 +137,7 @@ _TOOL_ALIASES: dict[str, ActionType] = {
 _GUI_ACTIONS = frozenset(
     {ActionType.CLICK, ActionType.DOUBLE_CLICK, ActionType.TYPE_TEXT, ActionType.PRESS_HOTKEY}
 )
+_CLICK_ACTIONS = frozenset({ActionType.CLICK, ActionType.DOUBLE_CLICK})
 
 
 def _extract_xy(arguments: dict[str, Any]) -> tuple[int | None, int | None]:
@@ -279,13 +280,27 @@ class PixelGuardInterceptor:
         self,
         tool_name: str,
         arguments: dict[str, Any] | None = None,
+        *,
+        use_cursor: bool = False,
     ) -> InterceptOutcome:
-        """Resolve OS context, evaluate policy, run approval gate if needed, and log audit."""
+        """Resolve OS context, evaluate policy, run approval gate if needed, and log audit.
+
+        ``use_cursor`` resolves the UI element under the live mouse cursor instead of the
+        tool's (x, y). Needed when the downstream server rescales coordinates.
+        """
         total_start = time.perf_counter()
         action = normalize_action_request(tool_name, arguments)
 
+        # Clicks without coordinates (Anthropic-style mouse_move then left_click) land at the
+        # cursor, so that is the element to check, not the focused one.
+        rx, ry = action.x, action.y
+        if use_cursor or (action.action in _CLICK_ACTIONS and rx is None):
+            cursor = self._resolver.cursor_position()
+            if cursor is not None:
+                rx, ry = cursor
+
         # Resolve OS UI context at (x, y) or focused window.
-        context = self._resolver.resolve(action.x, action.y)
+        context = self._resolver.resolve(rx, ry)
 
         # Fail closed: without Accessibility permission the element role, label and domain
         # come back empty, so password-field / pay-button / send rules would silently not match.
@@ -487,6 +502,9 @@ class PixelGuardMCPProxy:
         self._executor: ActionExecutor = executor or DryRunExecutor()
         self._downstream_command = downstream_command
         self._server = self._build_server(server_name)
+        # One action at a time: while an approval dialog is open, a parallel tool call
+        # (e.g. pressing Enter) must not run and approve the dialog on the agent's behalf.
+        self._lock = asyncio.Lock()
 
     @property
     def server(self) -> Server:
@@ -529,6 +547,11 @@ class PixelGuardMCPProxy:
                     content=[types.TextContent(type="text", text=str(exc))],
                     is_error=True,
                 )
+            except Exception as exc:  # noqa: BLE001 - downstream failure must not kill the proxy
+                return types.CallToolResult(
+                    content=[types.TextContent(type="text", text=f"{type(exc).__name__}: {exc}")],
+                    is_error=True,
+                )
 
         return Server(
             server_name,
@@ -542,10 +565,26 @@ class PixelGuardMCPProxy:
         arguments: dict[str, Any] | None = None,
     ) -> list[types.TextContent | types.ImageContent | types.EmbeddedResource]:
         """Inspect a tool call through PixelGuard and execute only if allowed."""
-        outcome = await self._interceptor.inspect(name, arguments)
-        if not outcome.allowed:
-            raise PolicyBlockedError(outcome)
-        return await self._executor.execute(name, dict(arguments or {}))
+        args = dict(arguments or {})
+        async with self._lock:
+            action = normalize_action_request(name, args)
+            use_cursor = False
+            # Anthropic-style `computer` servers rescale coordinates from screenshot space to
+            # screen space (computer-use-mcp: ~1.26x on a 1710px-wide Mac). Move the mouse
+            # first, then check the element actually under the cursor.
+            if (
+                name.strip().lower() == "computer"
+                and action.action in _CLICK_ACTIONS
+                and action.x is not None
+                and isinstance(self._executor, DownstreamMCPExecutor)
+            ):
+                move = {"action": "mouse_move", "coordinate": args.get("coordinate")}
+                await self._executor.execute(name, move)
+                use_cursor = True
+            outcome = await self._interceptor.inspect(name, args, use_cursor=use_cursor)
+            if not outcome.allowed:
+                raise PolicyBlockedError(outcome)
+            return await self._executor.execute(name, args)
 
     async def run_stdio(self) -> None:
         """Start the PixelGuard MCP proxy over stdio (with optional downstream MCP child)."""
