@@ -134,6 +134,11 @@ _TOOL_ALIASES: dict[str, ActionType] = {
 }
 
 
+_GUI_ACTIONS = frozenset(
+    {ActionType.CLICK, ActionType.DOUBLE_CLICK, ActionType.TYPE_TEXT, ActionType.PRESS_HOTKEY}
+)
+
+
 def _extract_xy(arguments: dict[str, Any]) -> tuple[int | None, int | None]:
     x = arguments.get("x")
     y = arguments.get("y")
@@ -282,8 +287,21 @@ class PixelGuardInterceptor:
         # Resolve OS UI context at (x, y) or focused window.
         context = self._resolver.resolve(action.x, action.y)
 
-        # Deterministic sub-millisecond policy evaluation.
-        evaluation = self._policy.evaluate(action, context)
+        # Fail closed: without Accessibility permission the element role, label and domain
+        # come back empty, so password-field / pay-button / send rules would silently not match.
+        if action.action in _GUI_ACTIONS and context.metadata.get("accessibility_trusted") is False:
+            evaluation = EvaluationResult(
+                verdict=Verdict.DENY,
+                matched_rule="accessibility_not_trusted",
+                reason=(
+                    "PixelGuard lacks macOS Accessibility permission, so it cannot see the UI "
+                    "element under this action. Grant it in System Settings > Privacy & "
+                    "Security > Accessibility for the app running pixelguard."
+                ),
+            )
+        else:
+            # Deterministic sub-millisecond policy evaluation.
+            evaluation = self._policy.evaluate(action, context)
 
         approval: ApprovalDecision | None = None
         if evaluation.verdict == Verdict.ALLOW:

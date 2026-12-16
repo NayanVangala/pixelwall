@@ -271,3 +271,22 @@ async def test_live_mcp_stdio_proxy_end_to_end(tmp_path: Path) -> None:
     assert records[0].final_verdict == Verdict.ALLOW
     assert records[1].final_verdict == Verdict.DENY
 
+
+
+@pytest.mark.asyncio
+async def test_fails_closed_without_accessibility_permission(tmp_path: Path) -> None:
+    # Live probe on macOS without permission returned empty role/label/domain and ALLOW.
+    blind = ActionContext(app_name="Google Chrome", metadata={"accessibility_trusted": False})
+    interceptor = PixelGuardInterceptor(
+        policy_engine=PolicyEngine.from_yaml(DEFAULT_POLICY_PATH),
+        context_resolver=MockContextResolver(default_context=blind, focused_context=blind),
+        approval_gate=AutoApprovalGate(approve=True),
+        audit_logger=AuditLogger(tmp_path / "audit.jsonl"),
+    )
+    click = await interceptor.inspect("click", {"x": 10, "y": 10})
+    assert click.allowed is False
+    assert click.evaluation.matched_rule == "accessibility_not_trusted"
+
+    # Shell rules don't need UI context, so run_command still goes through normal policy.
+    cmd = await interceptor.inspect("run_command", {"command": "ls"})
+    assert cmd.allowed is True
