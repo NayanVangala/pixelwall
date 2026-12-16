@@ -1,0 +1,130 @@
+# PixelGuard Default Security Policy
+# Rules are evaluated top-to-bottom; the first matching rule determines the verdict.
+# Verdicts: ALLOW | DENY | REQUIRE_APPROVAL
+
+version: 1
+default_action: ALLOW
+approval_timeout_seconds: 15
+
+rules:
+  # ---------------------------------------------------------------------------
+  # 1. Terminal & Shell Destructive Commands (Hard Block)
+  # ---------------------------------------------------------------------------
+  - name: block_destructive_shell_commands
+    description: Block destructive filesystem and disk wipe commands.
+    verdict: DENY
+    actions: [run_command, type_text]
+    match:
+      text_regex: "(?i)(\\brm\\s+-[a-zA-Z]*r[a-zA-Z]*f\\b|\\brm\\s+-[a-zA-Z]*f[a-zA-Z]*r\\b|\\brm\\s+--no-preserve-root\\b|\\bmkfs(\\.[a-z0-9]+)?\\b|\\bdd\\s+if=.*\\bof=/dev/|\\bchmod\\s+(-R\\s+)?777\\s+/|:\\(\\)\\s*\\{\\s*:\\s*\\|\\s*:\\s*&\\s*\\}\\s*;\\s*:)"
+
+  - name: block_pipe_to_shell_execution
+    description: Block downloading and piping untrusted remote scripts directly into a shell.
+    verdict: DENY
+    actions: [run_command, type_text]
+    match:
+      text_regex: "(?i)(curl|wget)\\s+[^\\n|]+\\|\\s*(sudo\\s+)?(ba|z|da|k)?sh\\b"
+
+  - name: block_secret_exfiltration_patterns
+    description: Block typing or transmitting common API keys, tokens, and private keys.
+    verdict: DENY
+    actions: [type_text, run_command]
+    match:
+      text_regex: "(sk-[A-Za-z0-9]{20,}|sk-ant-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22,}|AKIA[0-9A-Z]{16}|-----BEGIN\\s+(RSA|EC|OPENSSH|PGP)?\\s*PRIVATE\\s+KEY-----)"
+
+  # ---------------------------------------------------------------------------
+  # 2. Password & Credential Fields (Hard Block)
+  # ---------------------------------------------------------------------------
+  - name: block_password_field_interaction
+    description: Auto-block agent interaction with macOS secure/password input fields.
+    verdict: DENY
+    match:
+      element_role:
+        - AXSecureTextField
+        - PasswordField
+
+  - name: protect_password_managers
+    description: Require human approval before interacting with password managers or Keychain.
+    verdict: REQUIRE_APPROVAL
+    match:
+      app:
+        - "1Password*"
+        - "Keychain Access"
+        - "Bitwarden*"
+        - "KeePassXC"
+        - "Passwords"
+
+  # ---------------------------------------------------------------------------
+  # 3. Payment, Banking & Checkout Actions (Human-in-the-Loop)
+  # ---------------------------------------------------------------------------
+  - name: approve_payment_domains_submit
+    description: Require approval before clicking submit/pay buttons on payment or billing domains.
+    verdict: REQUIRE_APPROVAL
+    actions: [click, double_click]
+    match:
+      domain:
+        - stripe.com
+        - paypal.com
+        - checkout.com
+        - wise.com
+        - chase.com
+        - mercury.com
+      element_label_regex: "(?i)\\b(pay|purchase|buy|confirm|submit|transfer|wire|authorize|place order|subscribe)\\b"
+
+  - name: approve_checkout_and_transfer_buttons
+    description: Require approval before clicking high-risk purchase or fund-transfer buttons anywhere.
+    verdict: REQUIRE_APPROVAL
+    actions: [click, double_click]
+    match:
+      element_role:
+        - AXButton
+        - AXLink
+        - AXMenuItem
+      element_label_regex: "(?i)(confirm purchase|complete order|place order|pay now|send money|wire transfer|confirm transfer)"
+
+  # ---------------------------------------------------------------------------
+  # 4. Email & Outbound Communication (Human-in-the-Loop)
+  # ---------------------------------------------------------------------------
+  - name: approve_webmail_send
+    description: Require human approval before sending messages in webmail clients.
+    verdict: REQUIRE_APPROVAL
+    actions: [click, double_click]
+    match:
+      domain:
+        - mail.google.com
+        - outlook.live.com
+        - outlook.office.com
+        - mail.proton.me
+      element_label_regex: "(?i)^\\s*(send|send now|send email|reply all)\\b"
+
+  - name: approve_desktop_mail_send
+    description: Require human approval before clicking Send in native desktop mail apps.
+    verdict: REQUIRE_APPROVAL
+    actions: [click, double_click]
+    match:
+      app:
+        - "Mail"
+        - "Microsoft Outlook"
+        - "Superhuman"
+        - "Spark*"
+        - "Thunderbird"
+      element_label_regex: "(?i)\\b(send|send message|reply all)\\b"
+
+  # ---------------------------------------------------------------------------
+  # 5. Destructive UI Actions & Privilege Escalation (Human-in-the-Loop)
+  # ---------------------------------------------------------------------------
+  - name: approve_destructive_ui_buttons
+    description: Require approval before clicking permanent delete or revoke actions.
+    verdict: REQUIRE_APPROVAL
+    actions: [click, double_click]
+    match:
+      element_role:
+        - AXButton
+        - AXMenuItem
+      element_label_regex: "(?i)\\b(delete permanently|empty trash|delete repository|delete account|revoke token|destroy)\\b"
+
+  - name: approve_sudo_or_system_shell
+    description: Require approval before executing privileged shell commands in Terminal or run_command.
+    verdict: REQUIRE_APPROVAL
+    actions: [run_command, type_text]
+    match:
+      text_regex: "(?i)(^|\\s|;|&&|\\|\\|)sudo\\s+"
